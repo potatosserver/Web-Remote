@@ -1,0 +1,569 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <!-- 標題改為 Web Remote -->
+    <title>Web Remote</title>
+    <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Material+Symbols+Rounded:opsz,wght,FILL,GRAD@24,400,0,0" />
+    <style>
+        :root {
+            --bg: #141218; --surface: #1D1B20; --surface-container: #211F26;
+            --surface-container-high: #2B2930;
+            --primary: #D0BCFF; --on-primary: #381E72; --primary-container: #4F378B;
+            --on-primary-container: #EADDFF; --outline: #938F99; --on-surface: #E6E1E5;
+            --error-container: #93000A; --on-error-container: #FFDAD6;
+        }
+
+        body, html { margin: 0; padding: 0; width: 100%; height: 100%; background-color: var(--bg); color: var(--on-surface); font-family: 'Roboto', sans-serif; overflow: hidden; user-select: none; touch-action: none; }
+        #viewport { width: 100%; height: 100%; display: flex; justify-content: center; align-items: center; overflow: hidden; position: relative; background-color: #000; outline: none; }
+        #transform-layer { transform-origin: center center; will-change: transform; display: flex; justify-content: center; align-items: center; width: 0; height: 0; }
+        
+        img { display: none; pointer-events: auto; -webkit-user-drag: none; position: absolute; transform: translate(-50%, -50%); left: 50%; top: 50%; box-shadow: 0 0 50px rgba(0,0,0,0.6); image-rendering: high-quality; }
+        img.active { display: block !important; }
+
+        /* UI */
+        #notification-pill { position: absolute; bottom: 40px; left: 50%; transform: translateX(-50%); background: var(--surface-container-high); color: var(--on-surface); padding: 12px 24px; border-radius: 32px; font-size: 14px; font-weight: 500; display: none; align-items: center; gap: 10px; z-index: 600; box-shadow: 0 4px 12px rgba(0,0,0,0.4); border: 1px solid rgba(255,255,255,0.1); white-space: nowrap; pointer-events: none; }
+        .spinner { width: 18px; height: 18px; border: 2px solid var(--primary); border-bottom-color: transparent; border-radius: 50%; animation: spin 1s linear infinite; display: none; }
+        @keyframes spin { 100% { transform: rotate(360deg); } }
+
+        /* Long Press Indicator */
+        #touch-indicator {
+            position: absolute;
+            width: 60px; height: 60px;
+            margin-left: -30px; margin-top: -30px;
+            border-radius: 50%;
+            border: 2px solid rgba(255, 255, 255, 0.4);
+            pointer-events: none;
+            z-index: 500;
+            display: none;
+            justify-content: center;
+            align-items: center;
+        }
+        #touch-indicator.visible { display: flex; }
+        
+        #touch-indicator::after {
+            content: "";
+            width: 100%; height: 100%;
+            background-color: rgba(255, 255, 255, 0.5);
+            border-radius: 50%;
+            transform: scale(0);
+            transition: none;
+        }
+        
+        #touch-indicator.animating::after {
+            transform: scale(1);
+            transition: transform 0.4s linear; 
+        }
+
+        /* Login & UI */
+        #login-overlay { position: absolute; top: 0; left: 0; width: 100%; height: 100%; background: var(--bg); z-index: 9999; display: flex; flex-direction: column; justify-content: center; align-items: center; }
+        #login-box { background: var(--surface-container); padding: 40px; border-radius: 28px; width: 300px; box-shadow: 0 10px 30px rgba(0,0,0,0.5); }
+        .login-input { width: 100%; padding: 14px; margin-bottom: 16px; border-radius: 12px; background: var(--surface-container-high); border: 1px solid var(--outline); color: white; box-sizing: border-box; outline: none; font-size: 16px; transition: 0.2s; }
+        .login-input:focus { border-color: var(--primary); border-width: 2px; padding: 13px; }
+        .btn-filled { width: 100%; padding: 14px; border-radius: 24px; background: var(--primary); color: var(--on-primary); border: none; font-weight: bold; font-size: 16px; cursor: pointer; display: flex; justify-content: center; align-items: center; gap: 8px; transition: 0.2s; }
+        .btn-filled:active { transform: scale(0.98); }
+
+        /* Floating Action Buttons */
+        .fab { position: absolute; width: 56px; height: 56px; border-radius: 16px; border: none; cursor: pointer; z-index: 200; display: none; align-items: center; justify-content: center; background: var(--surface-container-high); color: var(--primary); box-shadow: 0 4px 8px rgba(0,0,0,0.3); transition: 0.3s; }
+        .fab:hover { transform: scale(1.05); filter: brightness(1.1); }
+        
+        #settings-btn { top: 24px; right: 24px; }
+        #keyboard-btn { bottom: 24px; right: 24px; }
+
+        #hidden-input {
+            position: absolute;
+            top: -1000px; left: -1000px;
+            opacity: 0;
+            width: 1px; height: 1px;
+            font-size: 16px;
+            pointer-events: none;
+        }
+
+        #modal-backdrop { position: absolute; top: 0; left: 0; width: 100%; height: 100%; background: rgba(0,0,0,0.7); backdrop-filter: blur(5px); z-index: 300; display: none; justify-content: center; align-items: center; opacity: 0; transition: opacity 0.2s; }
+        #modal-backdrop.show { opacity: 1; }
+        #settings-modal { background: var(--surface-container-high); padding: 24px; border-radius: 28px; width: 320px; border: 1px solid #444; position: relative; transform: scale(0.95); transition: transform 0.2s; }
+        #modal-backdrop.show #settings-modal { transform: scale(1); }
+        
+        .modal-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 24px; }
+        .close-btn { background: none; border: none; color: var(--on-surface); cursor: pointer; padding: 5px; }
+        .control-group { margin-bottom: 24px; }
+        .label-row { display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px; }
+        .label-text { color: var(--on-surface); font-size: 14px; font-weight: 500; }
+        .value-badge { background: var(--primary-container); color: var(--on-primary-container); padding: 2px 10px; border-radius: 12px; font-size: 12px; font-weight: bold; }
+        .slider-container { position: relative; height: 32px; display: flex; align-items: center; width: 100%; }
+        input[type=range] { -webkit-appearance: none; width: 100%; height: 100%; background: transparent; cursor: pointer; margin: 0; z-index: 2; position: relative; }
+        input[type=range]::-webkit-slider-runnable-track { width: 100%; height: 6px; background: #555; border-radius: 3px; }
+        input[type=range]::-webkit-slider-thumb { -webkit-appearance: none; height: 22px; width: 22px; border-radius: 50%; background: var(--primary); margin-top: -8px; box-shadow: 0 2px 6px rgba(0,0,0,0.4); }
+        .switch-row { display: flex; justify-content: space-between; align-items: center; margin-bottom: 24px; }
+        .switch { position: relative; display: inline-block; width: 52px; height: 32px; }
+        .switch input { opacity: 0; width: 0; height: 0; }
+        .toggle-slider { position: absolute; cursor: pointer; top: 0; left: 0; right: 0; bottom: 0; background-color: #444; transition: .4s; border-radius: 34px; border: 2px solid #666; }
+        .toggle-slider:before { position: absolute; content: ""; height: 16px; width: 16px; left: 6px; bottom: 6px; background-color: #aaa; transition: .4s; border-radius: 50%; }
+        input:checked + .toggle-slider { background-color: var(--primary-container); border-color: var(--primary); }
+        input:checked + .toggle-slider:before { transform: translateX(20px); background-color: var(--on-primary-container); left: 4px; bottom: 4px; width: 20px; height: 20px; }
+        .btn-danger { background: var(--error-container); color: var(--on-error-container); margin-top: 10px; }
+        .divider { height: 1px; background: #444; margin: 20px 0; opacity: 0.5; }
+    </style>
+</head>
+<body>
+    <input type="text" id="hidden-input" autocomplete="off">
+
+    <div id="notification-pill">
+        <div id="notif-spinner" class="spinner"></div>
+        <span id="notif-icon" class="material-symbols-rounded">info</span>
+        <span id="notif-text">Notification</span>
+    </div>
+    
+    <div id="touch-indicator"></div>
+    
+    <div id="login-overlay">
+        <div id="login-box">
+            <div style="text-align:center;margin-bottom:20px;"><span class="material-symbols-rounded" style="font-size:48px;color:var(--primary);">desktop_windows</span></div>
+            <!-- 登入標題改為 Web Remote -->
+            <h2 style="text-align:center;margin:0 0 20px 0;color:var(--on-surface);">Web Remote</h2>
+            <input type="text" id="ip-input" class="login-input" placeholder="IP:Port">
+            <input type="password" id="password-input" class="login-input" placeholder="Password">
+            <button class="btn-filled" onclick="login()">Connect <span class="material-symbols-rounded">arrow_forward</span></button>
+        </div>
+    </div>
+    
+    <div id="viewport" tabindex="0">
+        <div id="transform-layer">
+            <img id="img-display" alt="">
+        </div>
+    </div>
+    
+    <button id="settings-btn" class="fab" onclick="openModal()">
+        <span class="material-symbols-rounded">settings</span>
+    </button>
+    
+    <button id="keyboard-btn" class="fab" onclick="toggleKeyboard()">
+        <span class="material-symbols-rounded">keyboard</span>
+    </button>
+
+    <div id="modal-backdrop" onclick="closeModal(event)">
+        <div id="settings-modal" onclick="event.stopPropagation()">
+            <div class="modal-header">
+                <h3 style="margin:0;">設定</h3>
+                <button class="close-btn" onclick="closeModalDirect()"><span class="material-symbols-rounded">close</span></button>
+            </div>
+            <div class="control-group">
+                <div class="label-row">
+                    <span class="label-text">解析度 (Resolution)</span>
+                    <span class="value-badge"><span id="scale-label">60</span>%</span>
+                </div>
+                <div class="slider-container">
+                    <input type="range" id="scale-slider" min="0.3" max="1.0" step="0.1" value="0.6" oninput="updateLabel('scale')" onchange="saveAndSendConfig()">
+                </div>
+            </div>
+            <div class="control-group">
+                <div class="label-row">
+                    <span class="label-text">幀率限制 (FPS Limit)</span>
+                    <span class="value-badge"><span id="fps-label">30</span></span>
+                </div>
+                <div class="slider-container">
+                    <input type="range" id="fps-slider" min="5" max="60" value="30" oninput="updateLabel('fps')" onchange="saveAndSendConfig()">
+                </div>
+            </div>
+            <div class="divider"></div>
+            <div class="switch-row">
+                <div>
+                    <div class="label-text">剪貼簿同步 (Clipboard Sync)</div>
+                    <div style="font-size:12px;color:var(--on-surface-variant);">自動同步複製的文字</div>
+                </div>
+                <label class="switch">
+                    <input type="checkbox" id="clipboard-switch" checked onchange="toggleClipboard()">
+                    <span class="toggle-slider"></span>
+                </label>
+            </div>
+            <div class="divider"></div>
+            <button class="btn-filled btn-danger" onclick="location.reload()"><span class="material-symbols-rounded">logout</span> 斷開連線</button>
+        </div>
+    </div>
+
+<script>
+    const transformLayer = document.getElementById('transform-layer');
+    const imgDisplay = document.getElementById('img-display');
+    const viewport = document.getElementById('viewport');
+    const touchIndicator = document.getElementById('touch-indicator');
+    const hiddenInput = document.getElementById('hidden-input');
+    
+    let ws = null, wsUrl = "", password = "";
+    let viewState = { scale: 1, x: 0, y: 0, minScale: 1 };
+    let cachedW = 0, cachedH = 0;
+    let isReconnecting = false;
+    let pendingMove = null;
+    let isMoveLoopRunning = false;
+    let isClipboardSyncEnabled = true;
+    let lastClipboardText = "", lastClipboardTime = 0;
+
+    let touchState = { 
+        fingerCount: 0, 
+        startX: 0, startY: 0, 
+        startDist: 0, startScale: 1, 
+        startViewX: 0, startViewY: 0, 
+        startCenterX: 0, startCenterY: 0,
+        longPressTimer: null, 
+        indicatorTimer: null,
+        isLongPress: false, 
+        isDragging: false 
+    };
+
+    window.onload = () => {
+        const ip = localStorage.getItem('ip');
+        if(ip) document.getElementById('ip-input').value = ip;
+        document.getElementById('password-input').value = localStorage.getItem('pwd') || '';
+        
+        const savedScale = localStorage.getItem('scale');
+        const savedFps = localStorage.getItem('fps');
+        if(savedScale) { 
+            document.getElementById('scale-slider').value = savedScale;
+            updateLabel('scale');
+        }
+        if(savedFps) {
+            document.getElementById('fps-slider').value = savedFps;
+            updateLabel('fps');
+        }
+
+        window.addEventListener('focus', checkClipboard);
+        window.addEventListener('blur', () => sendControl({cmd: 'reset'}));
+        setInterval(checkClipboard, 2000);
+        document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') checkConnection(); });
+        
+        imgDisplay.onload = initScale;
+        window.addEventListener('resize', () => { cachedW = 0; initScale(); });
+        viewport.focus();
+        setupInputListeners();
+        setupKeyboardInput();
+    };
+
+    function showNotification(msg, type='info') {
+        const pill = document.getElementById('notification-pill');
+        const text = document.getElementById('notif-text');
+        const icon = document.getElementById('notif-icon');
+        const spinner = document.getElementById('notif-spinner');
+        text.innerText = msg; pill.style.display = 'flex';
+        if (type === 'loading') { 
+            spinner.style.display = 'block'; icon.style.display = 'none'; 
+        } else { 
+            spinner.style.display = 'none'; icon.style.display = 'block'; 
+            icon.innerText = type === 'error' ? 'error' : 'info'; 
+            setTimeout(() => pill.style.display = 'none', 2000); 
+        }
+    }
+
+    function login() {
+        const ip = document.getElementById('ip-input').value;
+        const pwd = document.getElementById('password-input').value;
+        if(!ip || !pwd) return;
+        localStorage.setItem('ip', ip); localStorage.setItem('pwd', pwd);
+        password = pwd;
+        const rawIp = ip.replace(/^(http|https|ws|wss):\/\//, '');
+        wsUrl = (location.protocol==='https:'?'wss':'ws') + `://${rawIp}/ws`;
+        document.getElementById('login-overlay').style.display = 'none';
+        document.getElementById('settings-btn').style.display = 'flex';
+        document.getElementById('keyboard-btn').style.display = 'flex';
+        connectWs();
+    }
+
+    function connectWs() {
+        if(ws) ws.close();
+        ws = new WebSocket(wsUrl);
+        ws.binaryType = 'arraybuffer';
+        ws.onopen = () => {
+            ws.send(JSON.stringify({password: password}));
+            imgDisplay.classList.add('active');
+            showNotification("連線成功");
+            isReconnecting = false;
+            sendConfig();
+            viewport.focus();
+        };
+        ws.onmessage = (e) => {
+            if (typeof e.data === 'string') {
+                try { handleClipboard(JSON.parse(e.data)); } catch(e){}
+            } else {
+                const blob = new Blob([e.data], {type: "image/jpeg"});
+                const url = URL.createObjectURL(blob);
+                if (imgDisplay.src) URL.revokeObjectURL(imgDisplay.src);
+                imgDisplay.src = url;
+            }
+        };
+        ws.onclose = () => {
+            if(!isReconnecting) {
+                isReconnecting = true;
+                showNotification("重新連線中...", "loading");
+                setTimeout(connectWs, 1000);
+            }
+        };
+    }
+    function checkConnection() { if (ws && ws.readyState !== WebSocket.OPEN && !isReconnecting) connectWs(); }
+    function toggleClipboard() { isClipboardSyncEnabled = document.getElementById('clipboard-switch').checked; showNotification(isClipboardSyncEnabled ? "同步已開啟" : "同步已暫停"); }
+    async function checkClipboard() {
+        if (!isClipboardSyncEnabled || !document.hasFocus()) return;
+        try {
+            const text = await navigator.clipboard.readText();
+            if (text && text !== lastClipboardText) {
+                lastClipboardText = text; lastClipboardTime = Date.now();
+                sendControl({cmd: 'clipboard', text: text, timestamp: lastClipboardTime});
+            }
+        } catch (e) {}
+    }
+    function handleClipboard(msg) {
+        if (!isClipboardSyncEnabled) return;
+        if (msg.cmd === 'clipboard' && msg.text && msg.timestamp > lastClipboardTime) {
+            lastClipboardText = msg.text; lastClipboardTime = msg.timestamp;
+            navigator.clipboard.writeText(msg.text).then(() => showNotification("剪貼簿已同步"));
+        }
+    }
+
+    function initScale() {
+        const w = imgDisplay.naturalWidth; const h = imgDisplay.naturalHeight;
+        if (!w || !h || (w === cachedW && h === cachedH)) return;
+        cachedW = w; cachedH = h;
+        const vpW = viewport.clientWidth; const vpH = viewport.clientHeight;
+        viewState.minScale = Math.min(vpW / w, vpH / h);
+        viewState.scale = viewState.minScale; viewState.x = 0; viewState.y = 0;
+        applyTransform();
+    }
+    function applyTransform() { transformLayer.style.transform = `translate(${viewState.x}px, ${viewState.y}px) scale(${viewState.scale})`; }
+    function sendConfig() {
+        const fps = document.getElementById('fps-slider').value;
+        const scale = document.getElementById('scale-slider').value;
+        localStorage.setItem('fps', fps); localStorage.setItem('scale', scale);
+        sendControl({cmd: 'configure', fps: parseInt(fps), scale: parseFloat(scale)});
+    }
+    function sendControl(data) { if(ws && ws.readyState === WebSocket.OPEN) { data.timestamp = Date.now(); ws.send(JSON.stringify(data)); } }
+    
+    function processMoveLoop() {
+        if (pendingMove) {
+            const rect = imgDisplay.getBoundingClientRect();
+            if (rect.width > 0 && rect.height > 0) {
+                const x = (pendingMove.cx - rect.left) / rect.width;
+                const y = (pendingMove.cy - rect.top) / rect.height;
+                if (x>=0 && x<=1 && y>=0 && y<=1) sendControl({cmd: 'move', x: x, y: y});
+            }
+            pendingMove = null;
+        }
+        if (isMoveLoopRunning) requestAnimationFrame(processMoveLoop);
+    }
+    function sendMouse(cx, cy, action, extra={}) {
+        if (action === 'move') {
+            pendingMove = {cx, cy};
+            if (!isMoveLoopRunning) { isMoveLoopRunning = true; processMoveLoop(); }
+        } else {
+            const rect = imgDisplay.getBoundingClientRect();
+            const x = (cx - rect.left) / rect.width;
+            const y = (cy - rect.top) / rect.height;
+            if (x>=0 && x<=1 && y>=0 && y<=1) sendControl({cmd: action, x: x, y: y, ...extra});
+        }
+    }
+
+    function showIndicator(x, y) {
+        touchIndicator.style.left = x + 'px';
+        touchIndicator.style.top = y + 'px';
+        touchIndicator.classList.add('visible');
+        void touchIndicator.offsetWidth; 
+        touchIndicator.classList.add('animating');
+    }
+    function hideIndicator() {
+        touchIndicator.classList.remove('animating');
+        touchIndicator.classList.remove('visible');
+    }
+
+    function toggleKeyboard() {
+        hiddenInput.focus();
+        hiddenInput.click();
+        showNotification("鍵盤已開啟");
+    }
+
+    function setupKeyboardInput() {
+        hiddenInput.addEventListener('input', (e) => {
+            if (e.data) {
+                sendControl({cmd: 'text', text: e.data});
+            } else if (e.inputType === 'deleteContentBackward') {
+                sendControl({cmd: 'keydown', key: 'backspace'});
+                sendControl({cmd: 'keyup', key: 'backspace'});
+            }
+            hiddenInput.value = '';
+        });
+
+        hiddenInput.addEventListener('keydown', (e) => {
+            if (e.key === 'Enter') {
+                sendControl({cmd: 'keydown', key: 'enter'});
+                sendControl({cmd: 'keyup', key: 'enter'});
+                e.preventDefault();
+            } else if (e.key === 'Backspace') {
+                sendControl({cmd: 'keydown', key: 'backspace'});
+                sendControl({cmd: 'keyup', key: 'backspace'});
+            }
+        });
+    }
+
+    function setupInputListeners() {
+        window.addEventListener('keydown', e => { 
+            if (ws && ws.readyState === WebSocket.OPEN && document.activeElement !== hiddenInput && document.activeElement.tagName !== 'INPUT') { 
+                if (e.key !== 'F12') e.preventDefault(); 
+                sendControl({cmd: 'keydown', key: e.key}); 
+            }
+        });
+        window.addEventListener('keyup', e => { 
+            if (ws && ws.readyState === WebSocket.OPEN && document.activeElement !== hiddenInput && document.activeElement.tagName !== 'INPUT') { 
+                e.preventDefault(); 
+                sendControl({cmd: 'keyup', key: e.key}); 
+            }
+        });
+
+        window.addEventListener('mousedown', e => { 
+            if(!e.target.closest('#settings-modal') && !e.target.closest('.fab') && !e.target.closest('#login-overlay')) {
+                if(e.button === 2) e.preventDefault(); 
+                let btn = e.button === 1 ? 'middle' : (e.button === 2 ? 'right' : 'left');
+                sendMouse(e.clientX,e.clientY,'mousedown',{btn: btn}); 
+            }
+        });
+        window.addEventListener('mouseup', e => { 
+            if(!e.target.closest('#settings-modal') && !e.target.closest('.fab') && !e.target.closest('#login-overlay')) {
+                let btn = e.button === 1 ? 'middle' : (e.button === 2 ? 'right' : 'left');
+                sendMouse(e.clientX,e.clientY,'mouseup',{btn: btn}); 
+            }
+        });
+        window.addEventListener('mousemove', e => { if(!e.target.closest('#settings-modal') && !e.target.closest('.fab')) sendMouse(e.clientX,e.clientY,'move'); });
+        window.addEventListener('wheel', e => { if(!e.target.closest('#settings-modal')) { e.preventDefault(); sendControl({cmd: 'wheel', delta: e.deltaY}); }}, {passive: false});
+        window.addEventListener('contextmenu', e => e.preventDefault());
+
+        viewport.addEventListener('touchstart', e => {
+            if (e.target.closest('#settings-modal') || e.target.closest('.fab')) return;
+            e.preventDefault();
+            
+            if (touchState.longPressTimer) clearTimeout(touchState.longPressTimer);
+            if (touchState.indicatorTimer) clearTimeout(touchState.indicatorTimer);
+            
+            touchState.fingerCount = e.touches.length;
+            
+            if (touchState.fingerCount === 1) {
+                const t = e.touches[0];
+                touchState.startX = t.clientX; touchState.startY = t.clientY;
+                touchState.isLongPress = false;
+                touchState.isDragging = false; 
+
+                touchState.indicatorTimer = setTimeout(() => {
+                    if (!touchState.isDragging && touchState.fingerCount === 1) {
+                        showIndicator(t.clientX, t.clientY);
+                    }
+                }, 200);
+                
+                touchState.longPressTimer = setTimeout(() => {
+                    touchState.isLongPress = true;
+                    hideIndicator();
+                    if (navigator.vibrate) navigator.vibrate(50);
+                    showNotification("右鍵點擊");
+                    sendMouse(touchState.startX, touchState.startY, 'move');
+                    sendMouse(touchState.startX, touchState.startY, 'mousedown', {btn: 'right'});
+                    setTimeout(() => sendMouse(touchState.startX, touchState.startY, 'mouseup', {btn: 'right'}), 50);
+                }, 600);
+                
+                sendMouse(t.clientX, t.clientY, 'move');
+                
+            } else if (touchState.fingerCount === 2) {
+                if (touchState.longPressTimer) clearTimeout(touchState.longPressTimer);
+                if (touchState.indicatorTimer) clearTimeout(touchState.indicatorTimer);
+                hideIndicator();
+                
+                const p1 = e.touches[0], p2 = e.touches[1];
+                touchState.startDist = Math.hypot(p1.clientX - p2.clientX, p1.clientY - p2.clientY);
+                touchState.startScale = viewState.scale;
+                touchState.startCenterX = (p1.clientX + p2.clientX) / 2;
+                touchState.startCenterY = (p1.clientY + p2.clientY) / 2;
+                touchState.startViewX = viewState.x;
+                touchState.startViewY = viewState.y;
+            }
+        }, {passive: false});
+
+        viewport.addEventListener('touchmove', e => {
+            e.preventDefault();
+            
+            if (touchState.fingerCount === 1) {
+                const t = e.touches[0];
+                const dist = Math.hypot(t.clientX - touchState.startX, t.clientY - touchState.startY);
+                
+                if (!touchState.isDragging && dist > 10) { 
+                    clearTimeout(touchState.longPressTimer); 
+                    clearTimeout(touchState.indicatorTimer);
+                    hideIndicator();
+                    touchState.isDragging = true; 
+                    sendMouse(touchState.startX, touchState.startY, 'mousedown', {btn: 'left'});
+                }
+                
+                if (touchState.isLongPress) return;
+
+                if (!touchState.isDragging) {
+                    if (touchIndicator.classList.contains('visible')) {
+                        touchIndicator.style.left = t.clientX + 'px';
+                        touchIndicator.style.top = t.clientY + 'px';
+                    }
+                    return; 
+                }
+                
+                sendMouse(t.clientX, t.clientY, 'move');
+                
+            } else if (touchState.fingerCount === 2) {
+                const p1 = e.touches[0], p2 = e.touches[1];
+                const dist = Math.hypot(p1.clientX - p2.clientX, p1.clientY - p2.clientY);
+                let newScale = touchState.startScale * (dist / touchState.startDist);
+                if (newScale < viewState.minScale) newScale = viewState.minScale; if (newScale > 5.0) newScale = 5.0;
+                viewState.scale = newScale;
+                const cx = (p1.clientX + p2.clientX) / 2; const cy = (p1.clientY + p2.clientY) / 2;
+                const dx = cx - touchState.startCenterX; const dy = cy - touchState.startCenterY;
+                let nx = touchState.startViewX + dx; let ny = touchState.startViewY + dy;
+                const vw = viewport.clientWidth; const vh = viewport.clientHeight;
+                const iw = cachedW * viewState.scale; const ih = cachedH * viewState.scale;
+                if (iw <= vw) nx = 0; else { const mx = (iw - vw)/2; nx = Math.max(-mx, Math.min(mx, nx)); }
+                if (ih <= vh) ny = 0; else { const my = (ih - vh)/2; ny = Math.max(-my, Math.min(my, ny)); }
+                viewState.x = nx; viewState.y = ny;
+                applyTransform();
+            }
+        }, {passive: false});
+
+        viewport.addEventListener('touchend', e => {
+            e.preventDefault();
+            pendingMove = null; 
+
+            if (touchState.fingerCount === 1) {
+                clearTimeout(touchState.longPressTimer);
+                clearTimeout(touchState.indicatorTimer);
+                hideIndicator();
+
+                if (!touchState.isLongPress) {
+                    const t = e.changedTouches[0];
+                    if (touchState.isDragging) {
+                        sendMouse(t.clientX, t.clientY, 'mouseup', {btn: 'left'});
+                        setTimeout(() => sendControl({cmd: 'mouseup', btn: 'left'}), 50);
+                    } else {
+                        sendMouse(t.clientX, t.clientY, 'move');
+                        sendControl({cmd: 'mousedown', btn: 'left'});
+                        setTimeout(() => sendControl({cmd: 'mouseup', btn: 'left'}), 50);
+                    }
+                }
+                
+                touchState.isLongPress = false;
+                touchState.isDragging = false;
+            }
+            touchState.fingerCount = e.touches.length;
+            
+            if (touchState.fingerCount === 0) {
+                isMoveLoopRunning = false;
+                if (touchState.isDragging) {
+                    sendControl({cmd: 'mouseup', btn: 'left'});
+                    touchState.isDragging = false;
+                }
+            }
+        }, {passive: false});
+    }
+
+    function updateLabel(type) { const val = document.getElementById(type+'-slider').value; document.getElementById(type+'-label').innerText = (type==='scale' ? Math.round(val*100) : val); }
+    function openModal() { document.getElementById('modal-backdrop').style.display = 'flex'; setTimeout(()=>document.getElementById('modal-backdrop').classList.add('show'),10); }
+    function closeModalDirect() { const m = document.getElementById('modal-backdrop'); m.classList.remove('show'); setTimeout(()=>m.style.display = 'none', 200); viewport.focus(); }
+    function closeModal(e) { if(e.target.id==='modal-backdrop') closeModalDirect(); }
+</script>
+</body>
+</html>
